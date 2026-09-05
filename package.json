@@ -1,0 +1,12 @@
+{
+  "name": "gesture-runner",
+  "version": "1.0.0",
+  "description": "A minimalist webcam-controlled endless runner. Your hands are the controller. Vanilla JS + Canvas + MediaPipe hand tracking, processed locally.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "license": "MIT",
+  "private": true
+}

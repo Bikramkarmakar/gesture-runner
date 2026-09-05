@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>GESTURE RUNNER</title>
+  <meta name="description" content="A minimalist webcam-controlled endless runner. Your hands are the controller. All camera processing stays in your browser." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23111'/%3E%3Ccircle cx='8' cy='5' r='2' fill='%23fff'/%3E%3Cpath d='M8 7v4M8 8l-2.5 2M8 8l2.5 2M8 11l-2 3M8 11l2 3' stroke='%23fff' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/game.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ==================================================== MENU -->
+    <section id="screen-menu" class="screen active">
+      <div class="menu-box">
+        <h1 class="title">GESTURE<span class="title-sub">RUNNER</span></h1>
+        <p class="tagline">Control the runner with your hands.</p>
+
+        <div class="legend">
+          <div class="legend-row"><span class="legend-key">LEFT HAND UP</span><span class="legend-arrow">→</span><span class="legend-val">MOVE LEFT</span></div>
+          <div class="legend-row"><span class="legend-key">RIGHT HAND UP</span><span class="legend-arrow">→</span><span class="legend-val">MOVE RIGHT</span></div>
+          <div class="legend-row"><span class="legend-key">BOTH HANDS UP</span><span class="legend-arrow">→</span><span class="legend-val">JUMP</span></div>
+          <div class="legend-row"><span class="legend-key">HANDS TOGETHER</span><span class="legend-arrow">→</span><span class="legend-val">SLIDE</span></div>
+          <div class="legend-row muted"><span class="legend-key">NO HANDS</span><span class="legend-arrow">→</span><span class="legend-val">NEUTRAL (nothing happens)</span></div>
+        </div>
+
+        <div class="btn-col">
+          <button id="btn-start" class="btn big">START GAME</button>
+          <button id="btn-camera-test" class="btn">CAMERA TEST</button>
+        </div>
+
+        <div class="menu-meta">
+          <span>BEST <b id="menu-best">0</b></span>
+          <button id="btn-mute" class="btn tiny">SOUND: ON</button>
+        </div>
+
+        <div id="menu-cam-status" class="cam-status">CAMERA: OFF</div>
+
+        <p class="privacy-note">
+          Privacy: the webcam is used only for hand-gesture detection. All processing happens
+          locally in your browser (WebAssembly, no server). Video is never recorded, stored, or
+          uploaded, and you can revoke camera access in the browser at any time.
+        </p>
+        <p class="hint-note">No camera handy? ← → ↑ ↓ / A D W S also control the runner · P pause · M mute · ` debug</p>
+      </div>
+    </section>
+
+    <!-- ============================================== CAMERA TEST -->
+    <section id="screen-camera-test" class="screen">
+      <div class="ct-box">
+        <h2 class="h2">CAMERA TEST</h2>
+        <div class="ct-grid">
+          <div class="ct-preview-wrap">
+            <canvas id="ct-canvas" width="480" height="360"></canvas>
+          </div>
+          <div class="ct-readouts">
+            <div class="readout"><span>DETECTED HANDS</span><b id="ct-hands">0</b></div>
+            <div class="readout"><span>DETECTED GESTURE</span><b id="ct-gesture">NONE</b></div>
+            <div class="practice">
+              <div class="practice-row" data-practice="LEFT"><span>LEFT HAND UP</span><em>LEFT</em></div>
+              <div class="practice-row" data-practice="RIGHT"><span>RIGHT HAND UP</span><em>RIGHT</em></div>
+              <div class="practice-row" data-practice="JUMP"><span>BOTH HANDS UP</span><em>JUMP</em></div>
+              <div class="practice-row" data-practice="SLIDE"><span>HANDS TOGETHER</span><em>SLIDE</em></div>
+            </div>
+            <p class="ct-tip">Raise a hand above the middle of the frame. Return to neutral (no hands) between actions.</p>
+            <button id="btn-ct-back" class="btn">← BACK</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================== GAME -->
+    <section id="screen-game" class="screen">
+      <canvas id="game-canvas"></canvas>
+
+      <div class="hud hud-left">
+        <div id="hud-score" class="hud-chip">SCORE 0</div>
+        <div id="hud-dist" class="hud-chip">0.00 KM</div>
+        <div id="gesture-chip" class="hud-chip gesture" data-gesture="NONE">GESTURE: NONE</div>
+        <pre id="debug-panel" class="hidden"></pre>
+      </div>
+
+      <div class="hud hud-right">
+        <button id="btn-pause" class="btn small" aria-label="Pause">PAUSE</button>
+        <button id="btn-mute-game" class="btn small" aria-label="Mute">MUTE</button>
+      </div>
+
+      <div id="camera-panel" class="camera-panel">
+        <div class="cam-head">
+          <span>CAMERA</span>
+          <button id="btn-cam-min" class="cam-min" aria-label="Minimize camera preview"></button>
+        </div>
+        <div class="cam-body">
+          <canvas id="cam-preview" width="176" height="132"></canvas>
+          <div class="cam-labels">
+            <div>DETECTED: <b id="cam-hands">0</b> HAND(S)</div>
+            <div>GESTURE: <b id="cam-gesture">NONE</b></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="overlay-pause" class="overlay hidden">
+        <div class="overlay-box">
+          <h2 class="h2">PAUSED</h2>
+          <button id="btn-resume" class="btn big">RESUME</button>
+          <button id="btn-exit" class="btn">EXIT</button>
+        </div>
+      </div>
+
+      <div id="overlay-gameover" class="overlay hidden">
+        <div class="overlay-box">
+          <h2 class="h2">GAME OVER</h2>
+          <div class="go-stats">
+            <div class="go-row"><span>SCORE</span><b id="go-score">0</b></div>
+            <div class="go-row"><span>DISTANCE</span><b id="go-best-line">0.00 km</b></div>
+            <div class="go-row"><span>BEST</span><b id="go-best">0</b></div>
+            <div id="go-newbest" class="go-new hidden">NEW BEST!</div>
+          </div>
+          <button id="btn-again" class="btn big">PLAY AGAIN</button>
+          <button id="btn-exit2" class="btn">EXIT</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="toast" class="hidden"></div>
+  </div>
+
+  <video id="cam-video" playsinline muted class="offscreen"></video>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

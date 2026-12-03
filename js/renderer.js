@@ -214,105 +214,278 @@ export class Renderer {
     // pose points -> world -> screen (player plane z = 0)
     const wp = (pt) => this.project(p.x + pt.x, pt.y + p.y, 0);
     ctx.strokeStyle = '#111111';
+    ctx.fillStyle = '#111111';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const s0 = this.focal / CAM.ZBACK;
-    ctx.lineWidth = Math.max(2, 0.1 * s0);
+    ctx.lineWidth = Math.max(2.2, 0.11 * s0);
 
     for (const [a, b] of pose.segments) {
       const pa = wp(a), pb = wp(b);
       if (!pa || !pb) continue;
       ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
     }
+
+    // Soft joint nubs (elbows / knees / hands)
+    const jointR = Math.max(1.4, 0.035 * s0);
+    for (const j of pose.joints || []) {
+      const pj = wp(j);
+      if (!pj) continue;
+      ctx.beginPath();
+      ctx.arc(pj.x, pj.y, jointR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Chunky boots are part of the character silhouette, so draw them in
+    // every pose rather than letting the feet turn into plain end-caps.
+    for (const b of pose.boots || []) {
+      const pb = wp(b);
+      if (!pb) continue;
+      const bw = Math.max(3, 0.115 * s0);
+      const bh = Math.max(2.5, 0.075 * s0);
+      ctx.save();
+      ctx.translate(pb.x, pb.y);
+      ctx.rotate(b.ang || 0);
+      ctx.fillStyle = '#111111';
+      ctx.beginPath();
+      ctx.ellipse(bw * 0.08, -bh * 0.24, bw * 0.82, bh, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7a7a7a';
+      ctx.beginPath();
+      ctx.roundRect(-bw * 0.72, bh * 0.25, bw * 1.5, Math.max(1.5, bh * 0.36), bh * 0.16);
+      ctx.fill();
+      ctx.restore();
+    }
+
     const head = wp(pose.head);
     if (head) {
-      ctx.beginPath();
-      ctx.arc(head.x, head.y, Math.max(2.5, pose.head.r * s0), 0, Math.PI * 2);
+      const hr = Math.max(3.5, pose.head.r * s0);
+      // One continuous hair shape keeps the silhouette readable during fast
+      // movement. Separate triangles looked like they were vibrating around
+      // the head, especially as the player changed lanes.
       ctx.fillStyle = '#111111';
+      ctx.beginPath();
+      ctx.moveTo(head.x - hr * 0.94, head.y + hr * 0.32);
+      ctx.quadraticCurveTo(head.x - hr * 1.14, head.y - hr * 0.08, head.x - hr * 0.84, head.y - hr * 0.28);
+      ctx.lineTo(head.x - hr * 1.10, head.y - hr * 0.63);
+      ctx.quadraticCurveTo(head.x - hr * 0.70, head.y - hr * 0.57, head.x - hr * 0.46, head.y - hr * 0.82);
+      ctx.lineTo(head.x - hr * 0.20, head.y - hr * 1.34);
+      ctx.quadraticCurveTo(head.x + hr * 0.10, head.y - hr * 0.98, head.x + hr * 0.32, head.y - hr * 1.30);
+      ctx.lineTo(head.x + hr * 0.73, head.y - hr * 0.98);
+      ctx.quadraticCurveTo(head.x + hr * 0.60, head.y - hr * 0.65, head.x + hr * 1.05, head.y - hr * 0.50);
+      ctx.lineTo(head.x + hr * 0.84, head.y - hr * 0.18);
+      ctx.quadraticCurveTo(head.x + hr * 1.12, head.y + hr * 0.10, head.x + hr * 0.92, head.y + hr * 0.34);
+      ctx.closePath();
       ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, hr, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crescent smile with teeth (reference mouth)
+      if (!pose.hideFace) {
+        const mx = head.x;
+        const my = head.y + hr * 0.28;
+        const mw = hr * 0.58;
+        const mh = hr * 0.28;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(mx - mw, my);
+        ctx.quadraticCurveTo(mx, my + mh * 1.6, mx + mw, my);
+        ctx.quadraticCurveTo(mx, my + mh * 0.35, mx - mw, my);
+        ctx.fill();
+        // vertical tooth ticks
+        ctx.strokeStyle = '#111111';
+        ctx.lineWidth = Math.max(1, 0.03 * s0);
+        for (let i = -2; i <= 2; i++) {
+          const x = mx + i * mw * 0.28;
+          const top = my + mh * 0.15;
+          const bot = my + mh * (0.55 + (Math.abs(i) === 2 ? -0.1 : 0.15));
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, bot);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#111111';
+        ctx.lineWidth = Math.max(2.2, 0.11 * s0);
+        ctx.fillStyle = '#111111';
+      }
     }
   }
 }
 
 // ------------------------------------------------------------- poses ----
 // Stickman poses in local space: x = lateral offset, y = height above the
-// feet. Points are objects {x, y}; the head carries an r (radius) field.
-// A lean (during lane changes) shears points upward toward the travel
-// direction. Everything is applied pointwise — never to segment arrays.
+// feet. Points are {x, y}; head has r. Boots are {x, y, ang}.
+// Run cycle is a narrow vertical pump (rear view) — knees stay under the
+// hips so it reads as running forward, not a wide crab scuttle.
 function buildPose(p, distance) {
   const P = (x, y) => ({ x, y });
-  const HR = { run: 0.14, slide: 0.12, jump: 0.14, dead: 0.14 };
+  const HR = { run: 0.21, slide: 0.19, jump: 0.21, dead: 0.19 };
   const seg = (a, b) => [a, b];
+  const boot = (x, y, ang = 0) => ({ x, y, ang });
 
   const LANE_X = [-2, 0, 2];
   const targetX = LANE_X[p.lane];
   const dLean = targetX - p.x;
   const leanDir = Math.abs(dLean) < 0.01 ? 0 : Math.sign(dLean);
   const leanMag = Math.min(1, Math.abs(dLean) / 1.4);
-  const lean = (pt) => P(pt.x + leanDir * 0.16 * leanMag * (pt.y / 1.8), pt.y);
+  const lean = (pt) => {
+    const out = P(pt.x + leanDir * 0.16 * leanMag * (pt.y / 1.8), pt.y);
+    if (pt.r != null) out.r = pt.r;
+    if (pt.ang != null) out.ang = pt.ang;
+    return out;
+  };
   const leanAll = (segs) => segs.map(([a, b]) => [lean(a), lean(b)]);
+  const leanPts = (pts) => pts.map(lean);
 
   // ---- DEAD: collapsed on the road
   if (p.dead) {
-    const hip = P(0, 0.2), neck = P(0.3, 0.16);
+    const hip = P(0, 0.24), neck = P(0.32, 0.28);
+    const kneeR = P(0.18, 0.36), footR = P(0.38, 0.30);
+    const kneeL = P(-0.14, 0.34), footL = P(-0.34, 0.14);
+    const elbowR = P(0.46, 0.38), handR = P(0.62, 0.26);
+    const elbowL = P(0.20, 0.10), handL = P(0.40, 0.06);
     return {
       segments: [
         seg(hip, neck),
-        seg(hip, P(0.14, 0.3)), seg(P(0.14, 0.3), P(0.3, 0.34)),
-        seg(hip, P(-0.1, 0.28)), seg(P(-0.1, 0.28), P(-0.3, 0.12)),
-        seg(neck, P(0.4, 0.32)), seg(P(0.4, 0.32), P(0.56, 0.2)),
-        seg(neck, P(0.16, 0.05)), seg(P(0.16, 0.05), P(0.34, 0.02)),
+        seg(hip, kneeR), seg(kneeR, footR),
+        seg(hip, kneeL), seg(kneeL, footL),
+        seg(neck, elbowR), seg(elbowR, handR),
+        seg(neck, elbowL), seg(elbowL, handL),
       ],
-      head: { x: 0.48, y: 0.14, r: HR.dead },
+      joints: [kneeR, kneeL, elbowR, handR, elbowL, handL, hip],
+      boots: [boot(footR.x, footR.y, 0.6), boot(footL.x, footL.y, -0.4)],
+      head: { x: 0.52, y: 0.30, r: HR.dead },
+      hideFace: true,
     };
   }
 
-  // ---- SLIDE: low crouch, legs forward
+  // ---- SLIDE: low crouch, legs tucked, arms bracing
   if (p.sliding) {
-    const hip = P(0, 0.3), neck = P(0.03, 0.56);
+    const hip = P(0, 0.28), neck = P(0.04, 0.52);
+    const kneeR = P(0.20, 0.20), footR = P(0.32, 0.08);
+    const kneeL = P(-0.16, 0.18), footL = P(-0.28, 0.06);
+    const elbowR = P(0.24, 0.38), handR = P(0.30, 0.50);
+    const elbowL = P(-0.20, 0.36), handL = P(-0.28, 0.48);
     return {
       segments: [
         seg(hip, neck),
-        seg(hip, P(0.22, 0.22)), seg(P(0.22, 0.22), P(0.34, 0.1)),
-        seg(hip, P(-0.2, 0.2)), seg(P(-0.2, 0.2), P(-0.32, 0.08)),
-        seg(neck, P(0.24, 0.4)), seg(P(0.24, 0.4), P(0.32, 0.52)),
-        seg(neck, P(-0.22, 0.38)), seg(P(-0.22, 0.38), P(-0.3, 0.5)),
+        seg(hip, kneeR), seg(kneeR, footR),
+        seg(hip, kneeL), seg(kneeL, footL),
+        seg(neck, elbowR), seg(elbowR, handR),
+        seg(neck, elbowL), seg(elbowL, handL),
       ],
-      head: { x: 0.05, y: 0.6, r: HR.slide },
+      joints: [kneeR, kneeL, elbowR, handR, elbowL, handL, hip],
+      boots: [boot(footR.x, footR.y, 0.2), boot(footL.x, footL.y, -0.2)],
+      head: { x: 0.06, y: 0.70, r: HR.slide },
     };
   }
 
-  // ---- JUMP: tucked legs, arms up
+  // ---- JUMP: crouch → launch → apex (arms in V) → land
   if (p.airborne) {
-    const hip = P(0, 1.0), neck = P(0, 1.5);
+    const apex = 1.667;
+    const rising = p.vy >= 0;
+    const t = Math.min(1, Math.max(0, p.y / apex));
+    const launchBlend = rising ? Math.max(0, 1 - t / 0.35) : 0;
+    const landBlend = !rising ? Math.max(0, 1 - t / 0.45) : 0;
+    const apexBlend = Math.max(0, 1 - Math.abs(t - 0.85) / 0.35) * (1 - launchBlend) * (1 - landBlend);
+
+    const crouch = Math.max(launchBlend, landBlend);
+    const hipY = 0.95 - 0.38 * crouch + 0.06 * apexBlend;
+    const neckY = hipY + 0.52 - 0.06 * crouch;
+    const hip = P(0, hipY), neck = P(0, neckY);
+
+    // Keep jump legs narrow too — no diamond crab crouch
+    const kneeSpread = 0.08 + 0.06 * crouch;
+    const kneeDrop = 0.38 - 0.06 * crouch + 0.04 * apexBlend;
+    const footSpread = 0.07 + 0.08 * crouch;
+    const footY = 0.06 + 0.18 * crouch + 0.16 * apexBlend;
+    const push = 0.04 * launchBlend;
+    const kneeR = P(kneeSpread + push, hipY - kneeDrop);
+    const kneeL = P(-kneeSpread + push * 0.3, hipY - kneeDrop + 0.04 * launchBlend);
+    const footR = P(footSpread + push, footY);
+    const footL = P(-footSpread + push * 0.2, footY + 0.03 * launchBlend);
+
+    const armOut = 0.16 + 0.08 * crouch + 0.08 * apexBlend;
+    const elbowY = neckY - 0.08 + 0.36 * apexBlend - 0.04 * landBlend;
+    const handOut = 0.22 + 0.08 * crouch + 0.16 * apexBlend;
+    const handY = neckY - 0.28 + 0.95 * apexBlend + 0.08 * landBlend - 0.16 * launchBlend;
+    const elbowR = P(armOut, elbowY);
+    const elbowL = P(-armOut, elbowY + 0.04 * landBlend);
+    const handR = P(handOut, handY);
+    const handL = P(-handOut, handY - 0.06 * landBlend);
+
     const segs = [
       seg(hip, neck),
-      seg(hip, P(0.2, 0.72)), seg(P(0.2, 0.72), P(0.12, 0.42)),
-      seg(hip, P(-0.2, 0.72)), seg(P(-0.2, 0.72), P(-0.12, 0.42)),
-      seg(neck, P(0.2, 1.46)), seg(P(0.2, 1.46), P(0.34, 1.72)), seg(P(0.34, 1.72), P(0.4, 1.95)),
-      seg(neck, P(-0.2, 1.46)), seg(P(-0.2, 1.46), P(-0.34, 1.72)), seg(P(-0.34, 1.72), P(-0.4, 1.95)),
+      seg(hip, kneeR), seg(kneeR, footR),
+      seg(hip, kneeL), seg(kneeL, footL),
+      seg(neck, elbowR), seg(elbowR, handR),
+      seg(neck, elbowL), seg(elbowL, handL),
     ];
-    const head = { x: 0, y: 1.7, r: HR.jump };
-    return { segments: leanAll(segs), head: lean(head) };
+    const joints = [kneeR, kneeL, elbowR, handR, elbowL, handL, hip];
+    return {
+      segments: leanAll(segs),
+      joints: leanPts(joints),
+      boots: leanPts([boot(footR.x, footR.y, 0.15), boot(footL.x, footL.y, -0.15)]),
+      head: lean({ x: 0, y: neckY + 0.24, r: HR.jump }),
+    };
   }
 
-  // ---- RUNNING: phase-locked legs & arms with a slight bob
-  const phi = distance * 1.9;
+  // ---- RUNNING: narrow jog matching the reference sheet
+  // From the rear camera, a real run is mostly UP/DOWN (knee lift + plant),
+  // not OUTWARD. Keep stance tight; arms pump on opposite phase so one hand
+  // sits near the chest while the other drops by the hip.
+  const phi = distance * 2.55;
   const bob = 0.05 * Math.abs(Math.sin(phi));
-  const hipY = 0.92 + bob, neckY = 1.44 + bob;
+  const hipY = 0.90 + bob;
+  const neckY = 1.42 + bob;
   const hip = P(0, hipY), neck = P(0, neckY);
-  const segs = [seg(hip, neck)];
-  for (const k of [0, 1]) {
-    const sgn = k === 0 ? 1 : -1;
-    const ph = phi + k * Math.PI;
-    const lift = Math.max(0, Math.sin(ph));
-    segs.push(
-      seg(P(sgn * 0.09, hipY), P(sgn * 0.13 + 0.04 * Math.sin(ph), hipY - 0.42 + 0.1 * lift)),
-      seg(P(sgn * 0.13 + 0.04 * Math.sin(ph), hipY - 0.42 + 0.1 * lift),
-          P(sgn * 0.15 + 0.07 * Math.sin(ph), Math.max(0.02, 0.42 * lift))),
-      seg(P(sgn * 0.2, neckY - 0.04), P(sgn * 0.27, neckY - 0.32 + 0.08 * lift)),
-      seg(P(sgn * 0.27, neckY - 0.32 + 0.08 * lift), P(sgn * 0.31, neckY - 0.5 + 0.3 * lift)),
+
+  const limbs = [];
+  const joints = [hip];
+  const boots = [];
+  for (const side of [1, -1]) {
+    const ph = phi + (side < 0 ? Math.PI : 0);
+    const swing = Math.sin(ph);
+    // lift peaks when that leg is recovering (off the ground)
+    const lift = 0.5 - 0.5 * Math.cos(ph); // 0..1 smooth
+    const high = lift * lift;               // bias toward a crisp knee tuck
+
+    // Legs stay under the body (±0.07). Raised knee tucks inward slightly.
+    const hipAttach = P(side * 0.055, hipY);
+    const kneeX = side * (0.07 - 0.03 * high);
+    const kneeY = hipY - 0.34 + 0.32 * high;
+    const footX = side * (0.06 - 0.02 * high);
+    const footY = 0.03 + 0.48 * high;
+    const knee = P(kneeX, kneeY);
+    const foot = P(footX, footY);
+    const bang = side * 0.25 * high;
+
+    // Arms opposite the same-side leg; keep them OFF the torso so they read.
+    // aSwing > 0 => hand rises toward chest (reference frames 1 / 5).
+    const aSwing = -swing;
+    const up = Math.max(0, aSwing);
+    const down = Math.max(0, -aSwing);
+    const elbowX = side * (0.22 + 0.04 * down);
+    const elbowY = neckY - 0.12 - 0.06 * up + 0.10 * down;
+    const handX = side * (0.18 + 0.06 * down);
+    const handY = neckY - 0.08 - 0.22 * up + 0.38 * down;
+    const elbow = P(elbowX, elbowY);
+    const hand = P(handX, handY);
+
+    limbs.push(
+      seg(hipAttach, knee), seg(knee, foot),
+      seg(neck, elbow), seg(elbow, hand),
     );
+    joints.push(knee, elbow, hand);
+    boots.push(boot(foot.x, foot.y, bang));
   }
-  return { segments: leanAll(segs), head: lean({ x: 0, y: 1.66 + bob, r: HR.run }) };
+
+  return {
+    segments: leanAll([seg(hip, neck), ...limbs]),
+    joints: leanPts(joints),
+    boots: leanPts(boots),
+    head: lean({ x: 0, y: neckY + 0.24, r: HR.run }),
+  };
 }

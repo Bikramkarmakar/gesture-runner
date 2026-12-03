@@ -4,7 +4,7 @@
 import { Game } from './game.js';
 import { GestureRecognizer } from './gestures.js';
 import { CameraSystem, drawPreview } from './camera.js';
-import { Renderer } from './renderer.js';
+import { Renderer } from './renderer.js?v=4';
 import { Ui } from './ui.js';
 import { Sfx } from './audio.js';
 import { solve } from './solver.js';

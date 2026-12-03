@@ -2,7 +2,7 @@
 // Perspective projection: scale = FOCAL / (z + CAM_ZBACK). The player sits at
 // z = 0; the camera floats behind and above, looking at a vanishing point.
 
-const CAM = { HEIGHT: 3.1, ZBACK: 5.1, FOCAL_K: 0.88, HORIZON_K: 0.36 };
+const CAM = { HEIGHT: 4.0, ZBACK: 5.1, FOCAL_K: 0.85, HORIZON_K: 0.22 };
 const ROAD_HALF = 3.2;
 const EDGE = 0.06;
 
@@ -73,7 +73,7 @@ export class Renderer {
     }
   }
 
-  poly(pts, fill) {
+  poly(pts, fill, stroke = null, lineW = 1) {
     const ctx = this.ctx;
     ctx.beginPath();
     let started = false;
@@ -84,8 +84,16 @@ export class Renderer {
       else ctx.lineTo(p.x, p.y);
     }
     ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineW;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
   }
 
   drawBands(distance, zNear, zFar) {
@@ -152,48 +160,209 @@ export class Renderer {
   }
 
   drawObstacle(ob, z) {
-    const { xMin, xMax, bottom, top, halfD } = ob;
-    const zf = z + halfD, zb = z - halfD; // front (nearer), back
-    // ground shadow
+    const { xMin, xMax, halfD } = ob;
+    const zNear = z - halfD, zFar = z + halfD;
+    // ground shadow clamped inside the obstacle's lane bounds
     this.poly([
-      [xMin - 0.05, 0, zf + 0.18], [xMax + 0.05, 0, zf + 0.18],
-      [xMax + 0.05, 0, Math.max(zb - 0.18, -2.4)], [xMin - 0.05, 0, Math.max(zb - 0.18, -2.4)],
-    ], 'rgba(0,0,0,0.10)');
+      [xMin + 0.02, 0, zNear - 0.14], [xMax - 0.02, 0, zNear - 0.14],
+      [xMax - 0.02, 0, zFar + 0.16], [xMin + 0.02, 0, zFar + 0.16],
+    ], ob.type === 'gate' ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.12)');
 
-    const shade = { top: '#c9c9c9', sideL: '#8f8f8f', sideR: '#a6a6a6', front: '#111111' };
-    // side faces (visible depending on obstacle position vs camera x=0)
+    const ref = this.project(xMin, 0, zNear);
+    const lw = ref ? Math.max(1, 0.024 * ref.s) : 1;
+
+    if (ob.type === 'hurdle') this.drawHurdle(ob, z, lw);
+    else if (ob.type === 'gate') this.drawGate(ob, z, lw);
+    else this.drawBlock(ob, z, lw);
+  }
+
+  drawHazardBar(xMin, xMax, yBot, yTop, zNear, zFar, lw, opts = {}) {
+    const tl = this.project(xMin, yTop, zNear);
+    const br = this.project(xMax, yBot, zNear);
+    if (!tl || !br) return;
+
+    // 3D depth faces (visible side + top)
     if (xMin > 0) {
       this.poly([
-        [xMin, bottom, zf], [xMin, top, zf], [xMin, top, zb], [xMin, bottom, zb],
-      ], shade.sideL);
+        [xMin, yBot, zNear], [xMin, yTop, zNear],
+        [xMin, yTop, zFar], [xMin, yBot, zFar],
+      ], '#a8a8a8', '#111111', lw);
     }
     if (xMax < 0) {
       this.poly([
-        [xMax, bottom, zf], [xMax, top, zf], [xMax, top, zb], [xMax, bottom, zb],
-      ], shade.sideR);
+        [xMax, yBot, zNear], [xMax, yTop, zNear],
+        [xMax, yTop, zFar], [xMax, yBot, zFar],
+      ], '#a8a8a8', '#111111', lw);
     }
-    // top face
+    if (yTop < CAM.HEIGHT) {
+      this.poly([
+        [xMin, yTop, zNear], [xMax, yTop, zNear],
+        [xMax, yTop, zFar], [xMin, yTop, zFar],
+      ], '#dcdcdc', '#111111', lw);
+    }
+
+    const ctx = this.ctx;
+    const x = tl.x, y = tl.y, w = br.x - tl.x, h = br.y - tl.y;
+    if (w <= 0.5 || h <= 0.5) return;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x, y, w, h);
+
+    if (w > 5 && h > 2.5) {
+      const pxPerUnit = w / Math.max(0.01, xMax - xMin);
+      const pitchPx = 0.34 * pxPerUnit;
+      const stripePx = 0.17 * pxPerUnit;
+      const slantPx = h * 0.85;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+
+      ctx.fillStyle = '#111111';
+      for (let sx = x - slantPx; sx < x + w + pitchPx; sx += pitchPx) {
+        ctx.beginPath();
+        ctx.moveTo(sx, y + h);
+        ctx.lineTo(sx + stripePx, y + h);
+        ctx.lineTo(sx + stripePx + slantPx, y);
+        ctx.lineTo(sx + slantPx, y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (opts.bottomRim) {
+        const rimH = Math.max(1.5, h * 0.17);
+        ctx.fillStyle = '#b8b8b8';
+        ctx.fillRect(x, y + h - rimH, w, rimH);
+        if (h > 8) {
+          ctx.strokeStyle = '#111111';
+          ctx.lineWidth = Math.max(1, lw * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(x, y + h - rimH);
+          ctx.lineTo(x + w, y + h - rimH);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#222222';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = lw;
+    ctx.lineJoin = 'round';
+    ctx.strokeRect(x, y, w, h);
+  }
+
+  drawStrut(x0, y0, z0, x1, y1, z1, halfW, fill, lw) {
+    this.poly([
+      [x0 - halfW, y0, z0], [x0 + halfW, y0, z0],
+      [x1 + halfW, y1, z1], [x1 - halfW, y1, z1],
+    ], fill, '#111111', lw);
+  }
+
+  drawHurdle(ob, z, lw) {
+    const { xMin, xMax, top, halfD } = ob;
+    const zNear = z - halfD * 0.45, zFar = z + halfD * 0.45;
+    const zLegF = z - halfD * 0.55, zLegB = z + halfD * 0.85;
+    const legHW = 0.045;
+    const xLF = xMin + 0.06, xLB = xMin + 0.14, xLT = xMin + 0.09;
+    const xRF = xMax - 0.06, xRB = xMax - 0.14, xRT = xMax - 0.09;
+
+    // back A-frame struts + horizontal tie bars
+    this.drawStrut(xLB, 0, zLegB, xLT, top - 0.02, zLegF, legHW * 0.9, '#b8b8b8', lw);
+    this.drawStrut(xRB, 0, zLegB, xRT, top - 0.02, zLegF, legHW * 0.9, '#b8b8b8', lw);
+    for (const [xf, xb] of [[xLF, xLB], [xRF, xRB]]) {
+      this.poly([
+        [xf, 0.28, zLegF], [xb, 0.28, zLegB],
+        [xb, 0.34, zLegB], [xf, 0.34, zLegF],
+      ], '#c8c8c8', '#111111', lw);
+    }
+
+    // striped hurdle crossbar (top = 0.90)
+    this.drawHazardBar(xMin + 0.08, xMax - 0.08, top - 0.30, top, zNear, zFar, lw);
+
+    // front upright legs + dark foot pads
+    this.drawStrut(xLF, 0, zLegF, xLT, top, zLegF, legHW, '#d8d8d8', lw);
+    this.drawStrut(xRF, 0, zLegF, xRT, top, zLegF, legHW, '#d8d8d8', lw);
+    this.drawStrut(xLF, 0, zLegF, xLF, 0.06, zLegF, legHW * 1.15, '#111111', lw * 0.7);
+    this.drawStrut(xRF, 0, zLegF, xRF, 0.06, zLegF, legHW * 1.15, '#111111', lw * 0.7);
+  }
+
+  drawGate(ob, z, lw) {
+    const { xMin, xMax, bottom, halfD } = ob;
+    const zNear = z - halfD * 0.55, zFar = z + halfD * 0.55;
+    const barTop = bottom + 0.48;
+    const poleTop = CAM.HEIGHT;
+    const poleX = [xMin + 0.20, xMax - 0.20];
+
+    // hanging hazard-striped beam (bottom = 1.00)
+    this.drawHazardBar(xMin, xMax, bottom, barTop, zNear, zFar, lw, { bottomRim: true });
+
+    // twin suspension poles + mounting collars anchored to the upper border
+    for (const px of poleX) {
+      this.drawStrut(px, barTop, z, px, poleTop, z, 0.042, '#d4d4d4', lw);
+      this.drawStrut(px, barTop, z, px, barTop + 0.08, z, 0.078, '#b4b4b4', lw);
+    }
+  }
+
+  drawBlock(ob, z, lw) {
+    const { xMin, xMax, bottom, top, halfD } = ob;
+    const zNear = z - halfD, zFar = z + halfD;
+    const bx0 = xMin + 0.06, bx1 = xMax - 0.06;
+
+    // 3D solid barricade body (shows height 0..2.4 is completely impassable)
+    if (bx0 > 0) {
+      this.poly([
+        [bx0, bottom, zNear], [bx0, top, zNear],
+        [bx0, top, zFar], [bx0, bottom, zFar],
+      ], '#a0a0a0', '#111111', lw);
+    }
+    if (bx1 < 0) {
+      this.poly([
+        [bx1, bottom, zNear], [bx1, top, zNear],
+        [bx1, top, zFar], [bx1, bottom, zFar],
+      ], '#a0a0a0', '#111111', lw);
+    }
     if (top < CAM.HEIGHT) {
       this.poly([
-        [xMin, top, zf], [xMax, top, zf], [xMax, top, zb], [xMin, top, zb],
-      ], shade.top);
+        [bx0, top, zNear], [bx1, top, zNear],
+        [bx1, top, zFar], [bx0, top, zFar],
+      ], '#d4d4d4', '#111111', lw);
     }
-    // front face
     this.poly([
-      [xMin, bottom, zf], [xMax, bottom, zf], [xMax, top, zf], [xMin, top, zf],
-    ], shade.front);
+      [bx0, bottom + 0.12, zNear], [bx1, bottom + 0.12, zNear],
+      [bx1, top, zNear], [bx0, top, zNear],
+    ], '#e4e4e4', '#111111', lw);
 
-    // hanging rods for overhead gates
-    if (ob.type === 'gate') {
-      const ctx = this.ctx;
-      for (const x of [xMin + 0.06, xMax - 0.06]) {
-        const a = this.project(x, top, zf), b = this.project(x, CAM.HEIGHT + 0.9, zf);
-        if (!a || !b) continue;
-        ctx.strokeStyle = '#111111';
-        ctx.lineWidth = Math.max(1, 0.045 * a.s);
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-      }
+    // inner X-brace lines on the barricade body
+    const ctx = this.ctx;
+    const pBL = this.project(bx0 + 0.08, bottom + 0.16, zNear);
+    const pTR = this.project(bx1 - 0.08, top - 0.10, zNear);
+    const pBR = this.project(bx1 - 0.08, bottom + 0.16, zNear);
+    const pTL = this.project(bx0 + 0.08, top - 0.10, zNear);
+    if (pBL && pTR && pBR && pTL) {
+      ctx.strokeStyle = '#9a9a9a';
+      ctx.lineWidth = Math.max(1, lw * 0.85);
+      ctx.beginPath();
+      ctx.moveTo(pBL.x, pBL.y); ctx.lineTo(pTR.x, pTR.y);
+      ctx.moveTo(pBR.x, pBR.y); ctx.lineTo(pTL.x, pTL.y);
+      ctx.stroke();
     }
+
+    // sturdy side stanchions + base feet clamped inside [xMin, xMax]
+    const postHW = 0.055;
+    const xL = xMin + postHW, xR = xMax - postHW;
+    this.drawStrut(xL, 0, zNear, xL, top, zNear, postHW, '#cccccc', lw);
+    this.drawStrut(xR, 0, zNear, xR, top, zNear, postHW, '#cccccc', lw);
+    this.drawStrut(xL, 0, zNear, xL, 0.09, zNear, postHW * 1.1, '#111111', lw * 0.7);
+    this.drawStrut(xR, 0, zNear, xR, 0.09, zNear, postHW * 1.1, '#111111', lw * 0.7);
+
+    // two hazard-striped crossbars mounted across the front
+    const zRailNear = zNear - 0.03;
+    this.drawHazardBar(xMin + 0.02, xMax - 0.02, 0.52, 0.94, zRailNear, zNear, lw);
+    this.drawHazardBar(xMin + 0.02, xMax - 0.02, 1.64, 2.06, zRailNear, zNear, lw);
   }
 
   drawPlayer(game) {

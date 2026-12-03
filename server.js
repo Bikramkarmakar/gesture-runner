@@ -35,7 +35,7 @@ createServer(async (req, res) => {
     const data = await readFile(file);
     res.writeHead(200, {
       'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
     });
     res.end(data);
   } catch {

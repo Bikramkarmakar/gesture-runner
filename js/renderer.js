@@ -125,22 +125,139 @@ export class Renderer {
         [x + EDGE, 0, zFar], [x - EDGE, 0, zFar],
       ], '#111111');
     }
-    // roadside posts every 4 units (speed cue)
-    const ctx = this.ctx;
+    this.drawGuardrails(distance, zNear, zFar);
+  }
+
+  drawGuardrails(distance, zNear, zFar) {
     const period = 4;
-    const k0 = Math.floor(distance / period);
+    const postHW = 0.085;
+    const postHD = 0.085;
+    const postH = 0.84;
+    const railHW = 0.05;
+    const k0 = Math.floor((distance + zNear) / period);
     const k1 = Math.ceil((distance + zFar) / period);
-    for (let k = k0; k <= k1; k++) {
-      const z = k * period - distance;
-      if (z < 0.2 || z > zFar) continue;
-      for (const x of [-ROAD_HALF - 0.35, ROAD_HALF + 0.35]) {
-        const a = this.project(x, 0, z), b = this.project(x, 0.55, z);
-        if (!a || !b) continue;
-        ctx.strokeStyle = '#111111';
-        ctx.lineWidth = Math.max(1, 0.07 * a.s);
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+    for (const side of [-1, 1]) {
+      const xc = side * (ROAD_HALF + 0.36);
+      const pIn = xc - side * postHW;
+      const pOut = xc + side * postHW;
+      const rIn = xc - side * railHW;
+      const rOut = xc + side * railHW;
+
+      // shaded shoulder strip + continuous guardrail shadow on the ground
+      this.poly([
+        [side * (ROAD_HALF + EDGE), 0, zNear], [side * (ROAD_HALF + 0.68), 0, zNear],
+        [side * (ROAD_HALF + 0.68), 0, zFar], [side * (ROAD_HALF + EDGE), 0, zFar],
+      ], 'rgba(0,0,0,0.06)');
+      this.poly([
+        [xc - side * 0.14, 0, zNear], [xc + side * 0.26, 0, zNear],
+        [xc + side * 0.26, 0, zFar], [xc - side * 0.14, 0, zFar],
+      ], 'rgba(0,0,0,0.18)');
+
+      for (let k = k1; k >= k0; k--) {
+        const zPost = k * period - distance;
+        const za = Math.max(zPost + postHD, zNear);
+        const zb = Math.min(zPost + period - postHD, zFar);
+
+        // rail bay between post k and post k+1
+        if (zb > za) {
+          const ref = this.project(rIn, 0.5, za);
+          const lw = ref ? Math.max(0.65, 0.017 * ref.s) : 0.75;
+          const striped = ((k % 2) + 2) % 2 === 1;
+
+          // darker lower rail + upper hazard-striped rail
+          this.drawGuardrailBar(rIn, rOut, 0.24, 0.38, za, zb, lw, false, k * period - distance, '#b8b8b8', '#cfcfcf');
+          this.drawGuardrailBar(rIn, rOut, 0.56, 0.72, za, zb, lw, striped, k * period - distance, '#d8d8d8', '#e6e6e6');
+        }
+
+        // 3D rectangular guardrail post at zPost with dark grounded base shoe
+        const zPF = zPost - postHD;
+        const zPB = zPost + postHD;
+        if (zPF >= zNear && zPost <= zFar) {
+          const ref = this.project(pIn, 0, zPF);
+          const lw = ref ? Math.max(0.7, 0.019 * ref.s) : 0.75;
+          const baseH = 0.10;
+          const bIn = xc - side * (postHW * 1.14);
+          const bOut = xc + side * (postHW * 1.14);
+          const zBF = zPost - postHD * 1.12;
+          const zBB = zPost + postHD * 1.12;
+
+          this.poly([
+            [bIn - side * 0.03, 0, zBF - 0.06], [bOut + side * 0.06, 0, zBF - 0.06],
+            [bOut + side * 0.06, 0, zBB + 0.08], [bIn - side * 0.03, 0, zBB + 0.08],
+          ], 'rgba(0,0,0,0.24)');
+          this.poly([
+            [pIn, 0, zPF], [pIn, postH, zPF],
+            [pIn, postH, zPB], [pIn, 0, zPB],
+          ], '#bebebe', '#111111', lw);
+          this.poly([
+            [pIn, postH, zPF], [pOut, postH, zPF],
+            [pOut, postH, zPB], [pIn, postH, zPB],
+          ], '#e6e6e6', '#111111', lw);
+          this.poly([
+            [pIn, 0, zPF], [pOut, 0, zPF],
+            [pOut, postH, zPF], [pIn, postH, zPF],
+          ], '#d6d6d6', '#111111', lw);
+
+          // dark anchor footing at base of post
+          this.poly([
+            [bIn, 0, zBF], [bIn, baseH, zBF],
+            [bIn, baseH, zBB], [bIn, 0, zBB],
+          ], '#1c1c1c', '#111111', lw * 0.8);
+          this.poly([
+            [bIn, 0, zBF], [bOut, 0, zBF],
+            [bOut, baseH, zBF], [bIn, baseH, zBF],
+          ], '#2b2b2b', '#111111', lw * 0.8);
+        }
       }
     }
+  }
+
+  drawGuardrailBar(xIn, xOut, yBot, yTop, za, zb, lw, striped, bayZ0, sideFill = '#d6d6d6', topFill = '#e4e4e4') {
+    // top face of rail
+    this.poly([
+      [xIn, yTop, za], [xOut, yTop, za],
+      [xOut, yTop, zb], [xIn, yTop, zb],
+    ], topFill, '#111111', lw);
+
+    // inner road-facing side face
+    const quad = [
+      [xIn, yBot, za], [xIn, yTop, za],
+      [xIn, yTop, zb], [xIn, yBot, zb],
+    ];
+    this.poly(quad, striped ? '#ffffff' : sideFill);
+
+    // diagonal black stripes locked in bay space on alternating bays
+    if (striped && za < 36) {
+      const ctx = this.ctx;
+      const pts = quad.map(([x, y, z]) => this.project(x, y, z));
+      if (pts.every(Boolean)) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.clip();
+
+        const pitch = 0.90;
+        const stripeD = 0.42;
+        const slant = 0.34;
+        for (let j = 0; j < 4; j++) {
+          const zd0 = bayZ0 + 0.22 + j * pitch;
+          const zd1 = zd0 + stripeD;
+          if (zd1 + slant < za || zd0 > zb) continue;
+          this.poly([
+            [xIn, yBot, zd0],
+            [xIn, yBot, zd1],
+            [xIn, yTop, zd1 + slant],
+            [xIn, yTop, zd0 + slant],
+          ], '#111111');
+        }
+        ctx.restore();
+      }
+    }
+
+    this.poly(quad, null, '#111111', lw);
   }
 
   drawDashes(distance, zNear, zFar) {
